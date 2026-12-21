@@ -1,0 +1,7 @@
+# Register the Doubao model provider without changing the profile's default model.
+# The plugin can log in on its own (Passport QR login, stored in
+# ~/.dsh/doubao-native-session.json) or reuse the locally signed-in Doubao desktop
+# client. No API key is required.
+- insert:
+    - id: dsh-connect-doubao-native
+      name: dsh-connect-doubao-native
