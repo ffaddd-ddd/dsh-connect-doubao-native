@@ -1,7 +1,7 @@
 {
   "name": "dsh-connect-doubao-native",
   "displayName": "DSH Connect Doubao (Desktop)",
-  "description": "把豆包模型接入 DeepSeek Harness：支持插件自有真实浏览器登录（默认，无需豆包客户端，独立 vault 长期保存）与纯接口扫码登录（--qr），直接调用豆包 /chat/completion 原生接口（普通对话，不经过豆包云端工作 agent），注册为 DSH 原生模型供应商「豆包（桌面端）」。包含客户端「工作」模式 20 个模型与「对话」模式 2 个模型；agent 与工具全部在 DSH 执行（doubao-tool 文本围栏桥），豆包侧对话记录自动清理，纯模型反代。",
+  "description": "【已停止维护｜无法达到原有效果】把豆包模型接入 DeepSeek Harness 的实验性插件。结论：普通对话接口只能拿到豆包「对话模型」人格（服务端注入身份提示、把压平的 system 当用户文本、工具围栏不可靠）；真正的工作模式人格必须经过豆包云端工作任务 agent（tool_local、中途结束、对话残留）。要工作模型人格就得走豆包云端 agent，要绕开云端 agent 就只能落回对话模型人格，结构性无解，详见 README 顶部状态说明。需要稳定本地 agent 建议直接用豆包「工作」模式或换其他原生支持工具调用的供应商（例如多备几个海外 WorkBuddy 账号）。",
   "version": "0.4.5",
   "author": "ffaddd-ddd",
   "license": "MIT",
