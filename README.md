@@ -1,0 +1,251 @@
+# dsh-connect-doubao-native
+
+把豆包（Doubao）模型以**纯模型反代**的方式接入 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness)：
+
+- **DSH 负责 agent、工具调用和上下文**；豆包只负责回答问题。
+- **插件自己登录豆包**：内置豆包 Passport 扫码登录（终端/浏览器展示二维码），登录一次后登录态存进插件缓存，**不需要一直开着豆包桌面客户端**，也不依赖任何 API Key。
+- 兼容从本机已登录的豆包桌面客户端读取登录态（可选，用于无感迁移）。
+- 豆包侧每次请求产生的临时对话会**自动删除**，不在豆包账号的对话列表里堆积。
+- 注册为 DSH 原生模型供应商 **「豆包（桌面端）」**（route id：`doubao-native`），共 **22 个模型**（「工作」模式 20 个 + 「对话」模式 2 个）。
+
+> 本项目与豆包（字节跳动）官方无关，使用的是豆包客户端/网页端自己的接口与登录态，仅供个人学习与自用。模型额度与计费仍走你自己的豆包账号。
+
+## 提供的模型
+
+模型清单实时读自已安装客户端「工作」/「对话」模式菜单（`Preferences` → `frontend-request-cache` 的 `modeSelectData.menuConfV2`），读不到时退回内置目录。模型 id 即客户端的 `model_item_key`，每个模型保留自己的推理强度档位、上下文窗口和客户端菜单标签。
+
+### 「工作」模式模型（20 个）
+
+| 模型 id | 显示名 | 推理强度档位（默认） | 上下文 |
+| --- | --- | --- | --- |
+| `9` | 豆包 自动（小额免费） | 低 / 中 / 高 / 自动（自动） | 256k |
+| `seed-2-2-preview` | 豆包 2.2 Turbo（限时优惠 0.05x） | 低 / 中 / 高（高） | 256k |
+| `person-deepseek-v4-1-flash-261017` | DeepSeek V4.1 Flash（1214 更新 0.01x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `seed-lite-7b` | 豆包 2.1 Lite（限时优惠 0.01x） | 低 / 中 / 高 / 自动（自动） | 256k |
+| `5` | 豆包 2.1 Pro（0.65x） | 低 / 中 / 高（高） | 256k |
+| `person-kimi-k3-1-pro-highspeed-261111` | Kimi K3.1 Pro 高速（1.44x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-kimi-k3-1-pro-261111` | Kimi K3.1 Pro（0.95x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-qwen4-max` | Qwen 4 Max（0.47x） | 低 / 高 / 极高（高） | 300k |
+| `person-glm-5-4` | GLM 5.4（0.80x） | 低 / 高 / 最高（高） | 300k |
+| `person-deepseek-v4-pro-ga-260813` | DeepSeek V4 Pro（0.46x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-kimi-k3-261111` | Kimi K3（1.48x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-glm-5-3-261111` | GLM 5.3（0.80x） | 低 / 高 / 最高（高） | 300k |
+| `person-glm-5-3-flash-261111` | GLM 5.3 Flash（0.08x） | 低 / 高 / 最高（高） | 300k |
+| `person-qwen3-8-max` | Qwen 3.8 Max（0.74x） | 低 / 高 / 极高（高） | 300k |
+| `person-qwen3-8-flash` | Qwen 3.8 Flash（0.05x） | 低 / 高 / 极高（高） | 300k |
+| `person-minimax-m4` | MiniMax M4（0.38x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-minimax-m4-highspeed` | MiniMax M4 高速（0.76X） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+| `person-mimo-v2-6-pro` | MiMo V2.6 Pro（0.07x） | 低 / 中 / 高（高） | 300k |
+| `person-mimo-v2-6-flash` | MiMo V2.6 Flash（0.03x） | 低 / 中 / 高（高） | 300k |
+| `person-step-5` | Step 5（0.38x） | 低 / 中 / 高 / 极高 / 最高（高） | 300k |
+
+> 括号里的倍率/优惠标签来自豆包客户端菜单，仅作徽标展示；实际按豆包账号额度计费。
+
+### 「对话」模式模型（2 个）
+
+| 模型 id | 显示名 | 推理强度 |
+| --- | --- | --- |
+| `0` | 豆包 快速 | 低 / 中 / 高（低） |
+| `3` | 豆包 专家 | 低 / 中 / 高（中） |
+
+## 工作原理
+
+```
+DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
+                            │
+                            ├─ 1. 登录态：
+                            │     首选 ~/.dsh/doubao-native-session.json
+                            │     （插件自带扫码登录 / 豆包客户端会话缓存）；
+                            │     客户端开着时也可扫描其 NetworkService 内存拿 sessionid。
+                            │
+                            ├─ 2. 把 DSH 会话压平成一段 prompt：
+                            │     system + 多轮消息 + [tool result] + 工具调用协议
+                            │
+                            ├─ 3. POST https://www.doubao.com/chat/completion（SSE）
+                            │     全部 22 个模型统一按普通对话发送：
+                            │     agent_mode 2 / mode_id 1 / conversation_mode 1
+                            │     带上模型自己的 model_item_key 与 model_extra_params
+                            │
+                            ├─ 4. 解析 STREAM_CHUNK：
+                            │     reasoning 块 → reasoning-delta
+                            │     text 块 → text-delta
+                            │     ```doubao-tool {...}``` 围栏 → DSH tool-call 块
+                            │     （工具由 DSH 执行，下一轮把 [tool result] 回灌 prompt）
+                            │
+                            └─ 5. 请求结束后调用 /samantha/im/conversation/batch_delete
+                                  删除本次临时对话（可用 DSH_DOUBAO_KEEP_CONVERSATIONS=1 关闭）
+```
+
+### 登录态：插件自有扫码登录
+
+`dsh plugin --profile desktop exec dsh-connect-doubao-native login` 会：
+
+1. 访问豆包首页/登录页收集 `ttwid` 等 cookie；
+2. 请求 `/passport/safe/csrf_token/` 拿 CSRF token；
+3. 请求 `/passport/web/get_qrcode/` 拿二维码（保存为 PNG 并启动本地 127.0.0.1 登录页，自动打开浏览器）；
+4. 轮询 `/passport/web/check_qrconnect/` 直到手机端（豆包 App / 抖音 App）确认登录；
+5. 把返回的 cookie jar（含 `sessionid`）写入 `~/.dsh/doubao-native-session.json`（仅当前用户可读写）。
+
+登录后 DSH 每次请求都从该缓存读取，豆包桌面客户端可以完全不开。服务端响应轮换的 `x-ms-token` / `Set-Cookie` 会自动回写缓存；如果豆包侧让登录态失效，重新执行一次 `login` 即可。也兼容通过已运行的豆包桌面客户端自动抓取登录态（`lib/session.ps1`，Windows）。
+
+### 工具调用（文本围栏桥）
+
+豆包 `/chat/completion` 没有 OpenAI 式原生 `tools` 字段，所以插件：
+
+1. DSH 请求带 `tools` 时，在 prompt 末尾追加「[工具调用协议]」段（工具 JSON Schema + 调用格式 + 硬性规则）；
+2. 流式过程中 `ToolFenceSplitter` 过滤 ```` ```doubao-tool ```` 围栏，避免漏进可见文本；
+3. 流结束后把围栏里的 `{"name":"...","arguments":{...}}` 解析成 DSH `tool-call` 块（`finish.reason.kind = 'tool-calls'`），DSH 执行后以 `[tool result: 工具名]` 回灌；历史里的 `tool-call` 块也会还原成同样的围栏格式。
+
+「工作」模式 20 个模型只是豆包侧的模型路由（DeepSeek / Kimi / Qwen / GLM / MiniMax / MiMo / Step 等），0.3.0 起统一按普通对话请求发送，**不再走豆包「工作任务」agent 的 `tool_local` 本地执行通道**——所以不会出现「执行通道没能正常启动」，不会和豆包客户端重复执行命令，也不需要关豆包客户端。旧协议仅在 `DSH_DOUBAO_TASK_PROTOCOL=1` 时保留作实验性回退。
+
+### 自动清理对话记录
+
+每次纯模型请求都会在豆包服务端新建一个临时对话（SSE_ACK 返回 `conversation_id`）。插件在流结束/中断后用与豆包聊天界面删除按钮相同的接口 `POST /samantha/im/conversation/batch_delete`（`agw-js-conv: str`）把它删掉，避免账号对话列表里越堆越多。需要保留记录时设 `DSH_DOUBAO_KEEP_CONVERSATIONS=1`。
+
+## 安装
+
+要求：DSH `0.3.0-rc.1` 及以上（`<0.4.0-0`）、Node.js 22+。不依赖任何 npm 包。
+
+### 从源码 / GitHub 安装
+
+```powershell
+git clone https://github.com/ffaddd-ddd/dsh-connect-doubao-native.git
+dsh plugin --profile desktop add "file:.\dsh-connect-doubao-native"
+```
+
+### 从 tarball 安装
+
+```powershell
+node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.0.tgz
+dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.0.tgz
+```
+
+> 升级或改源码后，先 `dsh plugin --profile desktop remove dsh-connect-doubao-native` 再 `add`，然后**重启 DSH**（bundle 插件重启后生效）。Windows 下若 DSH 运行时持有锁，可删除 profile 目录的 `package.json.lock*` 再重试。
+
+### 登录
+
+```powershell
+dsh plugin --profile desktop exec dsh-connect-doubao-native login
+```
+
+会打开本地二维码页面（同时打印 `LOGIN_URL=...` 和 `QR_IMAGE=...`）；用豆包 App（或抖音 App）扫码并在手机确认即可。之后在 DSH 模型选择器里选择「豆包（桌面端）」下的任一模型。
+
+其他 CLI 命令：
+
+```powershell
+dsh plugin --profile desktop exec dsh-connect-doubao-native status [--json] [--verify]
+dsh plugin --profile desktop exec dsh-connect-doubao-native doctor [--json]
+dsh plugin --profile desktop exec dsh-connect-doubao-native logout
+```
+
+如果本机已经登录并运行着豆包桌面客户端，也可以不执行 `login`：插件首次调用时会自动读取其登录态并写入缓存。但 `login` 是完全不依赖桌面客户端的插件自有登录方式。
+
+## 环境变量（可选）
+
+| 变量 | 作用 |
+| --- | --- |
+| `DSH_DOUBAO_SESSION_CACHE_HOURS` | 登录态缓存最长可用小时数；默认不设置＝不按时间过期（直到豆包接口返回登录失效）。 |
+| `DSH_DOUBAO_SKIP_MEMORY_SCAN=1` | 跳过豆包客户端进程内存扫描，强制只用插件缓存。 |
+| `DSH_DOUBAO_KEEP_CONVERSATIONS=1` | 不自动删除豆包侧的临时对话记录。 |
+| `DSH_DOUBAO_NATIVE_DEBUG=1` | 把工具调用/ack 等细节日志写入 `~/.dsh/doubao-native-task.log`（每次请求的 `request ...` 一行默认就会写）。 |
+| `DOUBAO_NATIVE_USER_DATA` | 指定豆包 `User Data` 目录（默认自动探测 `%LOCALAPPDATA%\Doubao\User Data` 等）。 |
+| `DOUBAO_NATIVE_APP_DIR` | 指定豆包安装目录（默认自动探测常见路径，用于读版本号）。 |
+| `DSH_DOUBAO_QUERY_DEVICE_ID` | 覆盖请求查询串里的 `device_id` / `tea_uuid` / `fp`（排查用）。 |
+| `DSH_DOUBAO_WORKSPACE` / `DSH_DOUBAO_TASK_DEVICE_ID` | 仅旧版工作任务协议（`DSH_DOUBAO_TASK_PROTOCOL=1`）使用。 |
+| `DSH_DOUBAO_TASK_PROTOCOL=1` | 实验性回退：工作模式模型改回 0.2.x 的 Agent-GeneralTask + `tool_local` 桥接。 |
+| `DSH_DOUBAO_LOGIN_UA` | 覆盖扫码登录时使用的 User-Agent。 |
+| `DSH_DOUBAO_NO_OPEN=1` | `login` 时不自动打开浏览器（只打印 URL/二维码文件）。 |
+
+## 已知限制
+
+- **非官方接口**：使用的是豆包自己的私有接口与登录态，可能因客户端/服务端升级而失效；短时间高频调用会被豆包侧限流（错误码 `710022004`，映射为 `RATE_LIMIT`）。仅供个人本机自用，**不要分发登录态缓存**。
+- **登录态失效**：豆包没有公开的 OAuth refreshToken 接口；插件会长期保存 cookie 并回写服务端轮换的 cookie，但若豆包侧判定 sessionid 失效，需要重新执行一次 `login`（不需要桌面客户端）。
+- **仅 Windows 需要 PowerShell 辅助脚本**：`lib/session.ps1` 仅在从运行中的豆包客户端抓会话时使用；扫码登录和纯缓存调用跨平台可用。
+- **第三方模型由豆包服务端代调**：工作模式里的 DeepSeek / Kimi / Qwen / GLM / MiniMax / MiMo / Step 走豆包侧路由，模型自称「豆包」属正常，实际可用模型与倍率以豆包菜单为准。
+- **工作模式不返回思考正文**：摘要样式只显示回答文本；对话模式的「豆包 专家」有 reasoning 块。
+- **文本围栏工具调用的固有局限**：模型不一定每次都遵守 `doubao-tool` 围栏格式；涉及「天气/查资料」等字样时，豆包可能触发自带联网搜索直接作答而不走 DSH 工具。解析失败或未声明的工具调用会被忽略。
+- **每次请求都是新会话**：`/chat/completion` 是单轮 prompt，插件把 DSH 历史压平后整体发送；prompt 超过 200 KB 时会从最旧对话开始省略（总量 260 KB 硬上限），并会按 DSH 的系统提示词替换语义合并 `role: system` 消息。token 计数为估算值。
+- **无图片输入**：模型声明为 `text` 模态，图片/文件会被投影成占位文本。
+- **自动删除对话**：默认删除插件创建的临时对话（best-effort，失败不影响回答，详见 `~/.dsh/doubao-native-task.log` 的 `cleanup ...` 行）。
+
+## 排错
+
+| 现象 | 处理 |
+| --- | --- |
+| 模型选择器里没有「豆包（桌面端）」 | 确认已 `dsh plugin --profile desktop add` 并**重启** DSH；查看 DSH 日志里 `dsh-connect-doubao-native` 有无加载报错。 |
+| `AUTH`：未找到登录会话 | 执行 `dsh plugin --profile desktop exec dsh-connect-doubao-native login` 扫码登录；或启动一次已登录的豆包桌面客户端让插件自动写入缓存。 |
+| `AUTH`：登录态无效 | 重新执行 `login` 扫码；或在客户端重新登录后重试。 |
+| `RATE_LIMIT`（710022004） | 被豆包侧限流：停一会儿再试，或换一个模型。 |
+| `EMPTY_RESPONSE` | 豆包没返回内容，重试或换模型。 |
+| `613020001` 请求过大 | 检查 `~/.dsh/doubao-native-task.log` 最近一条 `request model=... promptBytes=...`；插件默认有 200KB/260KB 上限，若仍超限请缩短会话。 |
+| 工具调用没发生 | 全部模型走 `doubao-tool` 文本围栏：把任务说得更明确（「请用 xxx 工具…」）；看 task log 里最近一条 `request ... tools=[...]` 确认 DSH 有没有声明工具。 |
+| 豆包对话列表里仍有记录 | 默认会自动删除；若设了 `DSH_DOUBAO_KEEP_CONVERSATIONS=1` 请去掉；或看 task log 的 `cleanup conversation=... ok=...`。 |
+
+## 开发与测试
+
+```powershell
+# 离线检查（目录、请求体、prompt 压平、工具协议拼装；不发网络请求）
+node test/smoke.mjs
+
+# 真机冒烟（会调用豆包接口；需要已登录的豆包会话）
+node test/smoke.mjs --live
+```
+
+CLI 可单独运行：
+
+```powershell
+node lib/bin.js login
+node lib/bin.js status --verify
+node lib/bin.js doctor
+node lib/bin.js logout
+```
+
+### 目录结构
+
+```
+dsh-connect-doubao-native/
+├─ package.json            # dsh.bundle.patch 清单 / exports / bin
+├─ cordis.patch.yml        # 向 DSH profile insert 本插件
+├─ locale/{zh,en}.json     # 展示元数据
+├─ icons/icon.svg          # 供应商图标
+├─ lib/
+│  ├─ index.js             # Cordis 入口 + DoubaoDesktopAdapter + prompt/SSE/工具围栏 + 自动清理
+│  ├─ auth.js              # 豆包 Passport 扫码登录与 cookie jar
+│  ├─ bin.js               # CLI：login / status / doctor / logout
+│  └─ session.ps1          # 可选：读取运行中的豆包客户端登录态（Windows 内存扫描）
+└─ test/smoke.mjs          # 离线 + 真机冒烟
+```
+
+### 关键实现位置（`lib/index.js`）
+
+- `readDoubaoSession()` / `readPersistedSession()` / `persistSession()`：登录态读取、长期缓存与 cookie 轮换回写
+- `readClientIdentity()`：`pc_version` / `chromium_version` / `device_id`
+- `getModels()` / `getWorkModels()` / `getChatModels()` / `discoverModels()`：读取客户端菜单模型目录，退回内置目录
+- `buildChatBody()` / `buildQuery()` / `buildHeaders()`：豆包 `/chat/completion` 请求体与请求头
+- `buildPrompt()` / `buildToolContract()` / `resolveSystemText()`：DSH 消息压平为 prompt
+- `DoubaoBlockCollector` / `extractSseFrames()`：解析 SSE 帧与 `content_block`
+- `ToolFenceSplitter` / `parseToolCalls()`：流式过滤 `doubao-tool` 围栏并转成 tool-call
+- `deleteDoubaoConversation()`：删除本次临时对话
+- `DoubaoDesktopAdapter`：完整实现 DSH `LlmAdapter` 的 8 个方法（`providerInfo` / `providerRetryPolicy` / `imageRequestPricing` / `imageRequestTarget` / `listModels` / `resolveModel` / `prepareCall` / `stream`）
+
+## 更新记录
+
+- **0.4.0**：新增插件自有扫码登录（`login` / `status` / `doctor` / `logout` CLI），登录后不再依赖豆包桌面客户端；支持保存完整 cookie jar 并自动回写轮换 cookie；每次纯模型请求结束后自动删除豆包侧临时对话（`DSH_DOUBAO_KEEP_CONVERSATIONS=1` 可保留）；恢复开源发布。
+- **0.3.1**：登录态缓存默认不再按 72 小时过期，客户端关闭后长期可用。
+- **0.3.0**：工作模式模型改用普通对话请求（`agent_mode 2 / mode_id 1`），全部 22 个模型统一由 DSH 执行工具，不再走工作任务 `tool_local` 执行通道。
+- **0.2.5**：按 DSH 系统提示词替换语义合并 `role: system`，修复长会话切换模型 `613020001`；每次请求记录 `request ...` 日志。
+- **0.2.4**：登录态持久缓存、`x-ms-token` 轮换回写。
+- **0.2.3**：工作模式模型工具桥接（旧 `tool_local` 协议）。
+- **0.2.2**：补齐 `LlmAdapter` 方法（`imageRequestPricing` 等）。
+- **0.2.0**：接入客户端「工作」模式 20 个模型。
+- **0.1.0**：接入「对话」模式 2 个模型。
+
+## 致谢与参考
+
+- 插件形态、CLI/凭据库长期化的思路参考 [dingminhua/dsh-connect-workbuddy](https://github.com/dingminhua/dsh-connect-workbuddy)（MIT）。本项目**没有**使用 WorkBuddy 的接口协议；豆包使用自己的 Passport 扫码登录与 `/chat/completion` 接口，仅借鉴其「插件自有登录 + 凭据缓存」的架构模式。
+- 豆包 `/chat/completion` 请求体、SSE 帧格式、工具围栏协议参考了社区插件 `dsh-connect-doubao`（Wahwayhale，MIT）对豆包「对话」模式协议的研究；本插件为独立实现。
+- 扫码登录流程参考公开的豆包 Passport 协议研究（`switch-protocol`、`doubao2api` 等社区项目）。
+
+## License
+
+MIT
