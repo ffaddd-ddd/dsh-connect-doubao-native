@@ -51,7 +51,8 @@ assert(workBody.option.agent_mode === 1 && workBody.option.conversation_init_ext
 assert(workBody.option.aggregate_params.conversation_mode === '2' && workBody.option.aggregate_params.agent_mode === '1', 'work body aggregate_params carries work mode')
 assert(workBody.ext.agent_mode === '1' && workBody.ext.use_deep_think === '10001' && workBody.option.need_deep_think === 10001, 'work body is a 工作任务 turn (need_deep_think 10001)')
 assert(workBody.option.conversation_mode === 2 && workBody.option.need_create_conversation === true, 'fresh task turn carries conversation_mode 2 and creates the conversation')
-assert(workBody.option.model_config.model_extra_params.input_token_limit === '256k', 'task body uses input_token_limit 256k like the client task runtime')
+assert(workBody.option.model_config.model_extra_params.memory_profile === '256k' && workBody.option.model_config.model_extra_params.total_window_size === '256000', 'task body forwards the menu model_extra_params (memory_profile / total_window_size)')
+assert(workBody.option.model_config.reasoning_effort === 5 && typeof workBody.option.model_config.reasoning_effort === 'number', 'model_config.reasoning_effort is a number like the desktop client')
 const gtp = workBody.option.general_task_param
 assert(gtp.runtime_type === 2 && gtp.agent_task_param?.runtime_type === 2 && Array.isArray(gtp.thread_local_message_id) && gtp.thread_local_message_id.length === 1, 'general_task_param declares the local runtime and thread message id')
 assert(gtp.client_option?.enable_sandbox === true && typeof gtp.client_option?.workspace === 'string' && gtp.client_option.workspace.length > 0, 'general_task_param carries workspace + sandbox flag')
