@@ -138,6 +138,12 @@ dsh plugin --profile desktop exec dsh-connect-doubao-native doctor [--json]
 dsh plugin --profile desktop exec dsh-connect-doubao-native logout
 ```
 
+> 如果 `dsh plugin ... exec` 在你的环境里卡住或找不到命令，可以直接运行已安装插件里的 CLI：
+> ```powershell
+> node "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-connect-doubao-native\lib\bin.js" login
+> ```
+> 其余命令把 `login` 换成 `status --verify` / `doctor` / `logout` 即可。
+
 如果本机已经登录并运行着豆包桌面客户端，也可以不执行 `login`：插件首次调用时会自动读取其登录态并写入缓存。但 `login` 是完全不依赖桌面客户端的插件自有登录方式。
 
 ## 环境变量（可选）
