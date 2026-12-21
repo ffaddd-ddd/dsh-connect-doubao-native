@@ -78,8 +78,9 @@ DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
                             │       ```doubao-tool {...}``` 围栏 → DSH tool-call 块
                             │     （工具始终由 DSH 执行，下一轮把结果回灌 prompt/续轮）
                             │
-                            └─ 5. 请求结束后调用 /samantha/im/conversation/batch_delete
-                                  删除本次临时对话（可用 DSH_DOUBAO_KEEP_CONVERSATIONS=1 关闭）
+                            └─ 5. 请求结束后删除本次临时对话（「工作」模式走 /im/conversation/batch_del_user_conv，
+                                  否则走 /samantha/im/conversation/batch_delete；
+                                  可用 DSH_DOUBAO_KEEP_CONVERSATIONS=1 关闭）
 ```
 
 ### 登录态：插件自有登录（真实浏览器优先）
@@ -114,7 +115,11 @@ DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
 
 ### 自动清理对话记录
 
-每次纯模型请求都会在豆包服务端新建一个临时对话（SSE_ACK 返回 `conversation_id`）。插件在流结束/中断后用与豆包聊天界面删除按钮相同的接口 `POST /samantha/im/conversation/batch_delete`（`agw-js-conv: str`）把它删掉，避免账号对话列表里越堆越多。需要保留记录时设 `DSH_DOUBAO_KEEP_CONVERSATIONS=1`。
+每次请求都会在豆包服务端新建一个临时对话（SSE_ACK 返回 `conversation_id`），插件在任务结束/流中断后把它删掉，避免账号对话列表里越堆越多。
+
+- **「工作」模式（默认）**：请求走的是豆包桌面客户端的工作任务通道，创建的对话属于桌面端「工作」列表里的**正式会话**。`/samantha/im/conversation/batch_delete` 虽然返回 `code=0`，但不会把它从「工作」列表里删掉。插件改用桌面客户端删除按钮真正走的 IM 网关接口 `POST /im/conversation/batch_del_user_conv`（`cmd: 4171`）：请求体是 JSON 信封 `{"cmd":4171,"uplink_body":{"batch_delete_user_conversation_uplink_body":{"conversation_id":["…"],"delete_all":false,"conversation_type":3}},"sequence_id":"<uuid>","channel":2,"version":"1"}`，`content-type` 必须是 `application/json; encoding=utf-8`，URL 还必须带 `aid` / `device_id` 等客户端 query 参数（缺了会返回 `712012002 不支持编码类型` 或 `712010202 参数错误`）。成功后 `status_code=0` 且 `result[conversationId]=true`。
+- **「对话」模式 / 回退**：仍用 `POST /samantha/im/conversation/batch_delete`。
+- 需要保留记录时设 `DSH_DOUBAO_KEEP_CONVERSATIONS=1`。
 
 ## 安装
 
@@ -130,8 +135,8 @@ dsh plugin --profile desktop add "file:.\dsh-connect-doubao-native"
 ### 从 tarball 安装
 
 ```powershell
-node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.3.tgz
-dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.3.tgz
+node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.4.tgz
+dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.4.tgz
 ```
 
 > 升级或改源码后，先 `dsh plugin --profile desktop remove dsh-connect-doubao-native` 再 `add`，然后**重启 DSH**（bundle 插件重启后生效）。Windows 下若 DSH 运行时持有锁，可删除 profile 目录的 `package.json.lock*` 再重试。
@@ -263,6 +268,7 @@ dsh-connect-doubao-native/
 
 ## 更新记录
 
+- **0.4.4**：修复「工作」模式临时对话残留在豆包客户端「工作」对话栏的问题——任务对话属于桌面端正式会话，网页端 `samantha/im/conversation/batch_delete` 删不掉；改用桌面客户端删除按钮的 IM 网关接口 `/im/conversation/batch_del_user_conv`（cmd 4171，JSON 信封 + `content-type: application/json; encoding=utf-8` + `aid`/`device_id` query），网页端接口保留作回退。
 - **0.4.3**：「工作」模式 20 个模型默认改回「工作任务」`tool_local` 桥（`agent_mode 1 / mode_id 3`）：云端 agent 的本地 `tool_call`（`Bash` / `Write` / `Edit` / `Read`）由插件作为客户端壳子经 `/alice/office/tool_local/*` 接住并映射成 DSH 工具调用；DSH 执行完的结果以「本地工具执行结果：<云端工具名>」续轮回灌同一云端对话（修复续轮被云端当成未知 `run_code` 工具而重复调用的问题），任务结束时自动删除豆包侧对话。任务模式不再附加 `doubao-tool` 文本围栏协议（它与云端 agent 自己的本地工具冲突）。普通对话 + 文本围栏仍用于「对话」模式模型，可用 `DSH_DOUBAO_CHAT_PROTOCOL=1` 强制启用。
 - **0.4.2**：按桌面客户端真实请求体修正 `model_extra_params`——转发菜单里每个模型自己的 `memory_profile` / `total_window_size` / `provider_id`，不再用写死的 `input_token_limit: 256k` 覆盖；`model_config.reasoning_effort` 改为与服务端一致的整数档位。
 - **0.4.1**：默认登录改为真实 Chrome/Edge 浏览器登录（通过 CDP 读取完整 cookie jar），绕过裸接口扫码的 2046 风控；插件自有登录态改存独立 vault `~/.dsh/doubao-native-vault.json`，避免被旧 DSH 实例或桌面端缓存覆盖；识别 2046 身份验证并给出明确提示；保留 `login --qr` 纯接口扫码。
