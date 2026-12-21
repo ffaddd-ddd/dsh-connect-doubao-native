@@ -1,7 +1,7 @@
 // Smoke test for dsh-connect-doubao-native (runs the adapter directly, no DSH host needed).
 // Usage: node test/smoke.mjs [--live]
 // Without --live it only checks catalog / prompt / body building (no network, no session read).
-import { DoubaoDesktopAdapter, PROVIDER_ID, buildChatBody, buildPrompt, getChatModels, getModels, getWorkModels, readClientIdentity, resolveSystemText, taskToolCallToDshCalls, taskWorkspaceOperationsToDshCalls } from '../lib/index.js'
+import { DoubaoDesktopAdapter, PROVIDER_ID, buildChatBody, buildPrompt, buildTaskContinuationPrompt, getChatModels, getModels, getWorkModels, readClientIdentity, resolveSystemText, taskToolCallToDshCalls, taskWorkspaceOperationsToDshCalls } from '../lib/index.js'
 
 const live = process.argv.includes('--live')
 
@@ -156,6 +156,23 @@ assert(promptBuilt.prompt.includes('[tool result: read_file]'), 'tool result tag
 assert(promptBuilt.prompt.includes('[工具调用协议]'), 'tool contract appended')
 console.log('prompt chars:', promptBuilt.prompt.length)
 
+// --- task-protocol prompt shape: no fence contract; continuation styled as the cloud tool's own result ---
+{
+  const taskPrompt = buildPrompt({
+    system: 'DSH system',
+    tools: [{ name: 'run_code', description: '执行代码', parameters: { type: 'object', properties: {} } }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: '列一下文件' }] }],
+  }, null, false)
+  assert(!taskPrompt.prompt.includes('[工具调用协议]'), 'task prompt omits the doubao-tool fence contract')
+  assert(taskPrompt.prompt.includes('列一下文件') && taskPrompt.prompt.includes('DSH system'), 'task prompt keeps system and transcript')
+  const contPrompt = buildTaskContinuationPrompt([
+    { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'demo.txt' }] },
+  ], [{ cloudToolName: 'Bash' }])
+  assert(contPrompt.includes('[本地工具执行结果：Bash]') && contPrompt.includes('demo.txt'), 'task continuation presents DSH output as the cloud tool result')
+  assert(contPrompt.includes('最终答复'), 'task continuation asks for a final answer once the task is done')
+  assert(buildTaskContinuationPrompt([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], [{ cloudToolName: 'Bash' }]) === '', 'task continuation ignores non-tool messages')
+}
+
 // --- DSH incremental system prompt updates: later replace-notices supersede old sections ---
 {
   const bigOldSdk = '## Writing code for run_code\n\n`run_code` takes two required arguments. ' + 'declare const x: number\n'.repeat(4000)
@@ -227,10 +244,12 @@ if (live) {
   assert(r2.visible.includes('5'), 'chat model answers the question')
   await sleep(3000)
 
-  // --- live call 3: work model tool contract ---
-  console.log('\n--- live: work model (DeepSeek V4.1 Flash) tool call ---')
+  // --- live call 3: work model tool contract (plain-chat fence protocol; opt out of the default task protocol) ---
+  console.log('\n--- live: work model (DeepSeek V4.1 Flash) tool call via chat protocol ---')
   const toolDef = [{ name: 'write_file', description: '把文本内容写入指定路径的文件（会覆盖已有内容）', parameters: { type: 'object', properties: { path: { type: 'string', description: '文件路径' }, content: { type: 'string', description: '要写入的文本' } }, required: ['path', 'content'] } }]
+  process.env.DSH_DOUBAO_CHAT_PROTOCOL = '1'
   const r3 = await ask('person-deepseek-v4-1-flash-261017', '请用 write_file 工具把 demo/hello.txt 写成 hello world。', { reasoningEffort: 'low', tools: toolDef })
+  delete process.env.DSH_DOUBAO_CHAT_PROTOCOL
   console.log('finish:', JSON.stringify(r3.final))
   console.log('tool calls:', JSON.stringify(r3.calls))
   assert(r3.final?.reason?.kind === 'tool-calls', 'tool request finishes with tool-calls')
