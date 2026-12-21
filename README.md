@@ -3,7 +3,7 @@
 把豆包（Doubao）模型以**纯模型反代**的方式接入 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness)：
 
 - **DSH 负责 agent、工具调用和上下文**；豆包只负责回答问题。
-- **插件自己登录豆包**：内置豆包 Passport 扫码登录（终端/浏览器展示二维码），登录一次后登录态存进插件缓存，**不需要一直开着豆包桌面客户端**，也不依赖任何 API Key。
+- **插件自己登录豆包**：内置真实 Chrome/Edge 浏览器登录（默认，独立 vault 长期保存登录态）与纯接口扫码登录（`login --qr`），**不需要一直开着豆包桌面客户端**，也不依赖任何 API Key。
 - 兼容从本机已登录的豆包桌面客户端读取登录态（可选，用于无感迁移）。
 - 豆包侧每次请求产生的临时对话会**自动删除**，不在豆包账号的对话列表里堆积。
 - 注册为 DSH 原生模型供应商 **「豆包（桌面端）」**（route id：`doubao-native`），共 **22 个模型**（「工作」模式 20 个 + 「对话」模式 2 个）。
@@ -76,17 +76,17 @@ DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
                                   删除本次临时对话（可用 DSH_DOUBAO_KEEP_CONVERSATIONS=1 关闭）
 ```
 
-### 登录态：插件自有扫码登录
+### 登录态：插件自有登录（真实浏览器优先）
 
-`dsh plugin --profile desktop exec dsh-connect-doubao-native login` 会：
+默认执行 `dsh-connect-doubao-native login` 会启动一个独立的 Chrome/Edge 窗口打开豆包网页：
 
-1. 访问豆包首页/登录页收集 `ttwid` 等 cookie；
-2. 请求 `/passport/safe/csrf_token/` 拿 CSRF token；
-3. 请求 `/passport/web/get_qrcode/` 拿二维码（保存为 PNG 并启动本地 127.0.0.1 登录页，自动打开浏览器）；
-4. 轮询 `/passport/web/check_qrconnect/` 直到手机端（豆包 App / 抖音 App）确认登录；
-5. 把返回的 cookie jar（含 `sessionid`）写入 `~/.dsh/doubao-native-session.json`（仅当前用户可读写）。
+1. 用户在真实浏览器里完成豆包登录（扫码、手机号验证码或页面要求的身份验证均可）；
+2. 插件通过浏览器调试端口读取 `doubao.com` 的完整 cookie jar（含 HttpOnly 的 `sessionid`），写入插件自有 vault `~/.dsh/doubao-native-vault.json`（仅当前用户可读写）；
+3. 登录成功后浏览器窗口自动关闭，之后豆包桌面客户端可以完全不开。
 
-登录后 DSH 每次请求都从该缓存读取，豆包桌面客户端可以完全不开。服务端响应轮换的 `x-ms-token` / `Set-Cookie` 会自动回写缓存；如果豆包侧让登录态失效，重新执行一次 `login` 即可。也兼容通过已运行的豆包桌面客户端自动抓取登录态（`lib/session.ps1`，Windows）。
+如果账号走裸接口扫码不被风控拦（`error_code=2046` 表示需要真实浏览器/身份验证），可以用 `login --qr` 走纯 Passport 扫码流程（本地二维码页面）。旧 CLI 的 `lib/auth.js` 扫码实现仍然保留。
+
+登录后 DSH 每次请求都从 vault 读取，服务端响应轮换的 `x-ms-token` / `Set-Cookie` 会自动回写 vault。vault 与旧的桌面端缓存 `~/.dsh/doubao-native-session.json` 分开保存，运行中的旧 DSH 实例或桌面客户端内存扫描不会覆盖插件自有登录态。若豆包侧让登录态失效，重新执行一次 `login` 即可；也兼容从运行中的豆包桌面客户端自动抓取登录态（`lib/session.ps1`，Windows）。
 
 ### 工具调用（文本围栏桥）
 
@@ -116,8 +116,8 @@ dsh plugin --profile desktop add "file:.\dsh-connect-doubao-native"
 ### 从 tarball 安装
 
 ```powershell
-node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.0.tgz
-dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.0.tgz
+node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.1.tgz
+dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.1.tgz
 ```
 
 > 升级或改源码后，先 `dsh plugin --profile desktop remove dsh-connect-doubao-native` 再 `add`，然后**重启 DSH**（bundle 插件重启后生效）。Windows 下若 DSH 运行时持有锁，可删除 profile 目录的 `package.json.lock*` 再重试。
@@ -128,7 +128,7 @@ dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.0.tgz
 dsh plugin --profile desktop exec dsh-connect-doubao-native login
 ```
 
-会打开本地二维码页面（同时打印 `LOGIN_URL=...` 和 `QR_IMAGE=...`）；用豆包 App（或抖音 App）扫码并在手机确认即可。之后在 DSH 模型选择器里选择「豆包（桌面端）」下的任一模型。
+会打开一个独立的 Chrome/Edge 窗口进入豆包网页，在窗口里完成登录（扫码或手机号验证码等）即可；登录成功后窗口自动关闭并把登录态保存到 `~/.dsh/doubao-native-vault.json`。之后在 DSH 模型选择器里选择「豆包（桌面端）」下的任一模型。部分账号的裸接口扫码会被豆包风控拦截（`2046`），所以默认使用真实浏览器登录；需要旧版纯接口扫码时用 `login --qr`。
 
 其他 CLI 命令：
 
@@ -160,7 +160,10 @@ dsh plugin --profile desktop exec dsh-connect-doubao-native logout
 | `DSH_DOUBAO_WORKSPACE` / `DSH_DOUBAO_TASK_DEVICE_ID` | 仅旧版工作任务协议（`DSH_DOUBAO_TASK_PROTOCOL=1`）使用。 |
 | `DSH_DOUBAO_TASK_PROTOCOL=1` | 实验性回退：工作模式模型改回 0.2.x 的 Agent-GeneralTask + `tool_local` 桥接。 |
 | `DSH_DOUBAO_LOGIN_UA` | 覆盖扫码登录时使用的 User-Agent。 |
-| `DSH_DOUBAO_NO_OPEN=1` | `login` 时不自动打开浏览器（只打印 URL/二维码文件）。 |
+| `DSH_DOUBAO_NO_OPEN=1` | `login --qr` 时不自动打开浏览器（只打印 URL/二维码文件）。 |
+| `DSH_DOUBAO_BROWSER` | 浏览器登录使用的 Chrome/Edge 可执行文件路径（默认自动查找）。 |
+| `DSH_DOUBAO_BROWSER_PROFILE` | 浏览器登录使用的独立用户数据目录（默认 `~/.dsh/doubao-browser-profile`）。 |
+| `DSH_DOUBAO_LOGIN_QR=1` | 强制 `login` 使用旧版纯接口扫码流程（等同 `--qr`）。 |
 
 ## 已知限制
 
@@ -217,6 +220,7 @@ dsh-connect-doubao-native/
 ├─ lib/
 │  ├─ index.js             # Cordis 入口 + DoubaoDesktopAdapter + prompt/SSE/工具围栏 + 自动清理
 │  ├─ auth.js              # 豆包 Passport 扫码登录与 cookie jar
+│  ├─ browser-login.js     # 真实 Chrome/Edge 登录并通过 CDP 读取 cookie jar
 │  ├─ bin.js               # CLI：login / status / doctor / logout
 │  └─ session.ps1          # 可选：读取运行中的豆包客户端登录态（Windows 内存扫描）
 └─ test/smoke.mjs          # 离线 + 真机冒烟
@@ -236,6 +240,7 @@ dsh-connect-doubao-native/
 
 ## 更新记录
 
+- **0.4.1**：默认登录改为真实 Chrome/Edge 浏览器登录（通过 CDP 读取完整 cookie jar），绕过裸接口扫码的 2046 风控；插件自有登录态改存独立 vault `~/.dsh/doubao-native-vault.json`，避免被旧 DSH 实例或桌面端缓存覆盖；识别 2046 身份验证并给出明确提示；保留 `login --qr` 纯接口扫码。
 - **0.4.0**：新增插件自有扫码登录（`login` / `status` / `doctor` / `logout` CLI），登录后不再依赖豆包桌面客户端；支持保存完整 cookie jar 并自动回写轮换 cookie；每次纯模型请求结束后自动删除豆包侧临时对话（`DSH_DOUBAO_KEEP_CONVERSATIONS=1` 可保留）；恢复开源发布。
 - **0.3.1**：登录态缓存默认不再按 72 小时过期，客户端关闭后长期可用。
 - **0.3.0**：工作模式模型改用普通对话请求（`agent_mode 2 / mode_id 1`），全部 22 个模型统一由 DSH 执行工具，不再走工作任务 `tool_local` 执行通道。
