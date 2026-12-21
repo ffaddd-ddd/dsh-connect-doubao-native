@@ -246,12 +246,16 @@ dsh-connect-doubao-native/
 - **0.2.0**：接入客户端「工作」模式 20 个模型。
 - **0.1.0**：接入「对话」模式 2 个模型。
 
-## 致谢与参考
+## 开源协议与致谢
 
-- 插件形态、CLI/凭据库长期化的思路参考 [dingminhua/dsh-connect-workbuddy](https://github.com/dingminhua/dsh-connect-workbuddy)（MIT）。本项目**没有**使用 WorkBuddy 的接口协议；豆包使用自己的 Passport 扫码登录与 `/chat/completion` 接口，仅借鉴其「插件自有登录 + 凭据缓存」的架构模式。
-- 豆包 `/chat/completion` 请求体、SSE 帧格式、工具围栏协议参考了社区插件 `dsh-connect-doubao`（Wahwayhale，MIT）对豆包「对话」模式协议的研究；本插件为独立实现。
-- 扫码登录流程参考公开的豆包 Passport 协议研究（`switch-protocol`、`doubao2api` 等社区项目）。
+本项目代码采用 **MIT License**（见 [`LICENSE`](LICENSE)）。参考的第三方项目及其原始许可声明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)：
+
+- [dingminhua/dsh-connect-workbuddy](https://github.com/dingminhua/dsh-connect-workbuddy) — **MIT**，Copyright (c) 2026 LaoDing。仅参考其插件形态、插件自有凭据缓存与 CLI 设计思路；本项目**没有**使用 WorkBuddy 的接口协议，也未复制其源码。
+- [Wahwayhale/dsh-connect-doubao](https://github.com/Wahwayhale/dsh-connect-doubao) — **MIT**，Copyright (c) 2026 Wahwayhale。参考其对豆包 `/chat/completion` 请求体、SSE 帧格式与工具围栏协议的研究；本插件为独立实现。
+- [Lyco-team/lilyco-switch / switch-protocol](https://github.com/Lyco-team/lilyco-switch) — **MIT OR Apache-2.0**。仅参考公开的豆包 Passport 扫码登录协议流程，JavaScript 实现为独立编写。
+
+如果后续引入任何第三方源码，请按对应原作者的许可保留版权与许可声明。
 
 ## License
 
-MIT
+MIT。第三方组件/协议参考的版权与许可见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
