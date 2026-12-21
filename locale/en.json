@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-connect-doubao-native",
+    "description": "Connects Doubao models to DSH as a pure model reverse proxy: plugin-owned QR login (no desktop client needed after one login) over Doubao's native /chat/completion endpoint, registered as the ‘Doubao (Desktop)’ provider with 20 work-mode models and 2 chat-mode models. Agents and tools run in DSH; temporary Doubao conversations are cleaned up automatically."
+  }
+}
