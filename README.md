@@ -116,8 +116,8 @@ dsh plugin --profile desktop add "file:.\dsh-connect-doubao-native"
 ### 从 tarball 安装
 
 ```powershell
-node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.1.tgz
-dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.1.tgz
+node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.2.tgz
+dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.2.tgz
 ```
 
 > 升级或改源码后，先 `dsh plugin --profile desktop remove dsh-connect-doubao-native` 再 `add`，然后**重启 DSH**（bundle 插件重启后生效）。Windows 下若 DSH 运行时持有锁，可删除 profile 目录的 `package.json.lock*` 再重试。
@@ -238,8 +238,18 @@ dsh-connect-doubao-native/
 - `deleteDoubaoConversation()`：删除本次临时对话
 - `DoubaoDesktopAdapter`：完整实现 DSH `LlmAdapter` 的 8 个方法（`providerInfo` / `providerRetryPolicy` / `imageRequestPricing` / `imageRequestTarget` / `listModels` / `resolveModel` / `prepareCall` / `stream`）
 
+### 客户端接口勘察（2026-12）
+
+对照豆包桌面端 `local_webcontents` 资源核验后的结论：
+
+- 豆包客户端**没有**对外可用的官方「纯模型 API / API Key / OpenAI 兼容端点」；聊天模型调用只有 cookie 鉴权的 `POST /chat/completion`（主客户端，protobuf-JSON）与 `POST /samantha/chat/completion`（AI 侧栏）。
+- 鉴权依赖 `sessionid` 等 cookie，由服务端 `Set-Cookie` 轮换；没有可脱离浏览器的 `refresh_token` 接口。客户端 API 表中的 `/oauth/token` 是第三方应用 OAuth 授权码换取接口（`app_key/code/device_id/version_tag/Base`），与模型调用无关。
+- 当前模型菜单可通过 `POST /alice/slot/mode_model/menu` 获取；实测返回 22 个模型（工作模式 20 个 + 对话模式 2 个），并给出每个模型的 `model_extra_params`（如 `memory_profile: "300k_230"`、`total_window_size: "300000"`）。
+- 豆包服务端会统一注入自身产品/身份提示，模型自称「豆包」不能作为底层是否串模型的证据；客户端请求能保证的是所选 `model_item_key` 与请求字段一致，实际底层调度在豆包服务端，外部无法独立验证。需要可验证的独立模型时，应使用火山方舟/DeepSeek 等官方 API Key。
+
 ## 更新记录
 
+- **0.4.2**：按桌面客户端真实请求体修正 `model_extra_params`——转发菜单里每个模型自己的 `memory_profile` / `total_window_size` / `provider_id`，不再用写死的 `input_token_limit: 256k` 覆盖；`model_config.reasoning_effort` 改为与服务端一致的整数档位。
 - **0.4.1**：默认登录改为真实 Chrome/Edge 浏览器登录（通过 CDP 读取完整 cookie jar），绕过裸接口扫码的 2046 风控；插件自有登录态改存独立 vault `~/.dsh/doubao-native-vault.json`，避免被旧 DSH 实例或桌面端缓存覆盖；识别 2046 身份验证并给出明确提示；保留 `login --qr` 纯接口扫码。
 - **0.4.0**：新增插件自有扫码登录（`login` / `status` / `doctor` / `logout` CLI），登录后不再依赖豆包桌面客户端；支持保存完整 cookie jar 并自动回写轮换 cookie；每次纯模型请求结束后自动删除豆包侧临时对话（`DSH_DOUBAO_KEEP_CONVERSATIONS=1` 可保留）；恢复开源发布。
 - **0.3.1**：登录态缓存默认不再按 72 小时过期，客户端关闭后长期可用。
