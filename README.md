@@ -59,27 +59,19 @@ DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
                             │     客户端开着时也可扫描其 NetworkService 内存拿 sessionid。
                             │
                             ├─ 2. 把 DSH 会话压平成一段 prompt：
-                            │     system + 多轮消息 + 工具调用协议（仅「对话」模式模型）
+                            │     system + 多轮消息 + 工具调用协议（精简函数签名版）
                             │
                             ├─ 3. POST https://www.doubao.com/chat/completion（SSE）
-                            │     「工作」模式 20 个模型默认按工作任务发送：
-                            │       agent_mode 1 / mode_id 3 / conversation_mode 2（续轮复用 conversation_id）
-                            │       带上 general_task_param（本机工作区 + DSH 专属 local_device_id）
-                            │     并轮询 /alice/office/tool_local/msg/ack 接住云端 agent 的本地工具调用
-                            │       （Bash → run_code/pwsh，Write/Edit/Read → 对应 DSH 工具）
-                            │     「对话」模式 2 个模型（或 DSH_DOUBAO_CHAT_PROTOCOL=1）按普通对话发送：
+                            │     所有模型（含「工作」菜单的 20 个，0.4.5 起）都按普通对话发送：
                             │       agent_mode 2 / mode_id 1 / conversation_mode 1
-                            │     都带上模型自己的 model_item_key 与 model_extra_params
+                            │     带上模型自己的 model_item_key 与 model_extra_params
                             │
                             ├─ 4. 解析 STREAM_CHUNK：
-                            │     「工作」模式：tool_local 里的 tool_call → DSH tool-call 块；
-                            │       DSH 执行完后，插件把结果作为「本地工具执行结果」续轮回灌同一个云端任务对话
-                            │     「对话」模式：reasoning 块 → reasoning-delta；text 块 → text-delta；
-                            │       ```doubao-tool {...}``` 围栏 → DSH tool-call 块
-                            │     （工具始终由 DSH 执行，下一轮把结果回灌 prompt/续轮）
+                            │     reasoning 块 → reasoning-delta；text 块 → text-delta；
+                            │     ```doubao-tool {...}``` 围栏 → DSH tool-call 块
+                            │     （工具始终由 DSH 执行，下一轮 DSH 把 tool 结果加入历史整体重发）
                             │
-                            └─ 5. 请求结束后删除本次临时对话（「工作」模式走 /im/conversation/batch_del_user_conv，
-                                  否则走 /samantha/im/conversation/batch_delete；
+                            └─ 5. 请求结束后删除本次临时对话（/im/conversation/batch_del_user_conv，
                                   可用 DSH_DOUBAO_KEEP_CONVERSATIONS=1 关闭）
 ```
 
@@ -95,30 +87,22 @@ DSH ──GenerateOptions──▶ DoubaoDesktopAdapter.stream()
 
 登录后 DSH 每次请求都从 vault 读取，服务端响应轮换的 `x-ms-token` / `Set-Cookie` 会自动回写 vault。vault 与旧的桌面端缓存 `~/.dsh/doubao-native-session.json` 分开保存，运行中的旧 DSH 实例或桌面客户端内存扫描不会覆盖插件自有登录态。若豆包侧让登录态失效，重新执行一次 `login` 即可；也兼容从运行中的豆包桌面客户端自动抓取登录态（`lib/session.ps1`，Windows）。
 
-### 工具调用（「工作」模式：tool_local 桥；「对话」模式：文本围栏桥）
+### 工具调用（全模型：普通对话 + 文本围栏桥，0.4.5 起）
 
-豆包 `/chat/completion` 没有 OpenAI 式原生 `tools` 字段。普通对话请求里豆包服务端会注入自己的产品身份提示，模型会把压平后的 `[system]` 提示词当成用户粘贴的内容，通常不会按 `doubao-tool` 围栏调用工具，所以插件对两类模型用了不同的桥：
+豆包 `/chat/completion` 没有 OpenAI 式原生 `tools` 字段。0.4.5 起插件不再借用豆包云端「工作任务」agent：所有模型（包括「工作」菜单的 20 个）都以普通对话（`agent_mode 2`）直接请求模型本身，插件只做「模型 ↔ DSH」的翻译层：
 
-**「工作」模式 20 个模型（`agent_mode 1`，默认，0.4.3 起）**——走豆包自己的「工作任务」agent：
-
-1. 请求带上 `general_task_param`（工作区、`runtime_type: 2`、由本机设备 ID 派生的 DSH 专属 `local_device_id`），让云端 agent 的本地工具调用下发到本插件而不是豆包桌面客户端；
-2. 插件作为客户端壳子轮询 `/alice/office/tool_local/msg/ack`，应答工作区初始化命令（`cmd_call`），并接住云端 agent 的 `tool_call`（例如 `Bash` → DSH `run_code`/`pwsh`，`Write`/`Edit`/`Read` → DSH `write`/`edit`/`read`）；
-3. 插件给云端回一个「已交由本机宿主执行，结果下条消息返回」的工具结果并结束本轮；DSH 执行完工具后，下一轮请求复用同一个云端对话（`conversation_id` + 仅发送增量），把结果作为「本地工具执行结果：<云端工具名>」回灌给云端 agent，由它继续下一步或给出最终答复；
-4. 任务结束（云端给出最终答复、没有新的工具调用）时自动删除豆包侧对话记录；
-5. 这条路径不需要客户端在线，也不要求开启豆包桌面客户端；`DSH_DOUBAO_TASK_PROTOCOL=0`（或 `DSH_DOUBAO_CHAT_PROTOCOL=1`）可强制退回普通对话 + 文本围栏。
-
-**「对话」模式 2 个模型（`agent_mode 2`）**——文本围栏桥：
-
-1. DSH 请求带 `tools` 时，在 prompt 末尾追加「[工具调用协议]」段（工具 JSON Schema + 调用格式 + 硬性规则）；
+1. DSH 请求带 `tools` 时，在 prompt 末尾追加「[工具调用协议]」段：明确告诉模型「你的回复会交给本机 DSH 执行器，唯一调用方式是输出 `doubao-tool` 围栏」，随后是每个工具的一行函数签名（`pwsh(command, description?, timeout?) — 说明`）。相比早期整段 JSON Schema（真实场景约 110KB）精简到约 38KB，模型不会再误以为自己有原生工具接口或回答「工具不可用」。
 2. 流式过程中 `ToolFenceSplitter` 过滤 ```` ```doubao-tool ```` 围栏，避免漏进可见文本；
-3. 流结束后把围栏里的 `{"name":"...","arguments":{...}}` 解析成 DSH `tool-call` 块（`finish.reason.kind = 'tool-calls'`），DSH 执行后以 `[tool result: 工具名]` 回灌；历史里的 `tool-call` 块也会还原成同样的围栏格式。
+3. 流结束后把围栏里的 `{"name":"...","arguments":{...}}` 解析成 DSH `tool-call` 块（`finish.reason.kind = 'tool-calls'`），DSH 在本地执行工具；
+4. 下一轮 DSH 把执行结果作为 `[tool result: 工具名]` 加回历史，插件仍按「整段历史压平成一个 prompt」发送（每次新开一个豆包对话、用完即删），上下文由 DSH 自己维护，不依赖豆包侧会话记忆；历史里的 `tool-call` 块也会还原成同样的围栏格式，模型能看懂自己上一步调了什么。
+5. 需要旧版云端任务协议时设 `DSH_DOUBAO_TASK_PROTOCOL=1`（实验性回退）。
 
 ### 自动清理对话记录
 
 每次请求都会在豆包服务端新建一个临时对话（SSE_ACK 返回 `conversation_id`），插件在任务结束/流中断后把它删掉，避免账号对话列表里越堆越多。
 
-- **「工作」模式（默认）**：请求走的是豆包桌面客户端的工作任务通道，创建的对话属于桌面端「工作」列表里的**正式会话**。`/samantha/im/conversation/batch_delete` 虽然返回 `code=0`，但不会把它从「工作」列表里删掉。插件改用桌面客户端删除按钮真正走的 IM 网关接口 `POST /im/conversation/batch_del_user_conv`（`cmd: 4171`）：请求体是 JSON 信封 `{"cmd":4171,"uplink_body":{"batch_delete_user_conversation_uplink_body":{"conversation_id":["…"],"delete_all":false,"conversation_type":3}},"sequence_id":"<uuid>","channel":2,"version":"1"}`，`content-type` 必须是 `application/json; encoding=utf-8`，URL 还必须带 `aid` / `device_id` 等客户端 query 参数（缺了会返回 `712012002 不支持编码类型` 或 `712010202 参数错误`）。成功后 `status_code=0` 且 `result[conversationId]=true`。
-- **「对话」模式 / 回退**：仍用 `POST /samantha/im/conversation/batch_delete`。
+- **所有模型（0.4.5 起，普通对话创建）**：请求创建的对话同样可用桌面端删除按钮真正走的 IM 网关接口删掉。插件对每条创建出的对话都用 `POST /im/conversation/batch_del_user_conv`（`cmd: 4171`）：请求体是 JSON 信封 `{"cmd":4171,"uplink_body":{"batch_delete_user_conversation_uplink_body":{"conversation_id":["…"],"delete_all":false,"conversation_type":3}},"sequence_id":"<uuid>","channel":2,"version":"1"}`，`content-type` 必须是 `application/json; encoding=utf-8`，URL 还必须带 `aid` / `device_id` 等客户端 query 参数（缺了会返回 `712012002 不支持编码类型` 或 `712010202 参数错误`）。成功后 `status_code=0` 且 `result[conversationId]=true`，日志为 `cleanup conversation=... kind=formal ... accepted=true ok=true`。旧接口 `/samantha/im/conversation/batch_delete` 返回 `code=0` 但删不掉桌面端正式会话，只保留作回退。
+- 请求在 SSE 流结束（拿到回答或拿到工具调用）后立刻删除，不等 DSH 执行完工具。
 - 需要保留记录时设 `DSH_DOUBAO_KEEP_CONVERSATIONS=1`。
 
 ## 安装
@@ -135,8 +119,8 @@ dsh plugin --profile desktop add "file:.\dsh-connect-doubao-native"
 ### 从 tarball 安装
 
 ```powershell
-node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.4.tgz
-dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.4.tgz
+node node_modules/npm/bin/npm-cli.js pack        # 在源码目录生成 dsh-connect-doubao-native-0.4.5.tgz
+dsh plugin --profile desktop add .\dsh-connect-doubao-native-0.4.5.tgz
 ```
 
 > 升级或改源码后，先 `dsh plugin --profile desktop remove dsh-connect-doubao-native` 再 `add`，然后**重启 DSH**（bundle 插件重启后生效）。Windows 下若 DSH 运行时持有锁，可删除 profile 目录的 `package.json.lock*` 再重试。
@@ -177,7 +161,8 @@ dsh plugin --profile desktop exec dsh-connect-doubao-native logout
 | `DOUBAO_NATIVE_APP_DIR` | 指定豆包安装目录（默认自动探测常见路径，用于读版本号）。 |
 | `DSH_DOUBAO_QUERY_DEVICE_ID` | 覆盖请求查询串里的 `device_id` / `tea_uuid` / `fp`（排查用）。 |
 | `DSH_DOUBAO_WORKSPACE` / `DSH_DOUBAO_TASK_DEVICE_ID` | 仅旧版工作任务协议（`DSH_DOUBAO_TASK_PROTOCOL=1`）使用。 |
-| `DSH_DOUBAO_TASK_PROTOCOL=1` | 实验性回退：工作模式模型改回 0.2.x 的 Agent-GeneralTask + `tool_local` 桥接。 |
+| `DSH_DOUBAO_TASK_PROTOCOL=1` | 实验性回退：工作模式模型改回 0.4.3/0.4.4 的 Agent-GeneralTask + `tool_local` 云端任务桥接（默认已不走）。 |
+| `DSH_DOUBAO_CHAT_PROTOCOL=1` | 强制走普通对话 + 文本围栏（0.4.5 起默认即如此，保留兼容）。 |
 | `DSH_DOUBAO_LOGIN_UA` | 覆盖扫码登录时使用的 User-Agent。 |
 | `DSH_DOUBAO_NO_OPEN=1` | `login --qr` 时不自动打开浏览器（只打印 URL/二维码文件）。 |
 | `DSH_DOUBAO_BROWSER` | 浏览器登录使用的 Chrome/Edge 可执行文件路径（默认自动查找）。 |
@@ -206,7 +191,7 @@ dsh plugin --profile desktop exec dsh-connect-doubao-native logout
 | `RATE_LIMIT`（710022004） | 被豆包侧限流：停一会儿再试，或换一个模型。 |
 | `EMPTY_RESPONSE` | 豆包没返回内容，重试或换模型。 |
 | `613020001` 请求过大 | 检查 `~/.dsh/doubao-native-task.log` 最近一条 `request model=... promptBytes=...`；插件默认有 200KB/260KB 上限，若仍超限请缩短会话。 |
-| 工具调用没发生 | 全部模型走 `doubao-tool` 文本围栏：把任务说得更明确（「请用 xxx 工具…」）；看 task log 里最近一条 `request ... tools=[...]` 确认 DSH 有没有声明工具。 |
+| 工具调用没发生（模型回答「工具不可用/无法访问」） | 看 task log 最近一条 `request ... mode=chat ... tools=[...]` 的 `promptBytes`：若明显偏大（>100KB）通常是旧版整段 JSON Schema 协议，确认运行的是 0.4.5+ 并重启 DSH；仍不行就把任务说得更明确（「请用 xxx 工具…」）。 |
 | 豆包对话列表里仍有记录 | 默认会自动删除；若设了 `DSH_DOUBAO_KEEP_CONVERSATIONS=1` 请去掉；或看 task log 的 `cleanup conversation=... ok=...`。 |
 
 ## 开发与测试
@@ -268,6 +253,11 @@ dsh-connect-doubao-native/
 
 ## 更新记录
 
+- **0.4.5**（方案 2：纯模型反代 + DSH 文本围栏桥，不再经过豆包云端工作 agent）：
+  - 「工作」菜单的 20 个模型默认改走普通对话（`agent_mode 2 / mode_id 1`），由 DSH 伪装桌面客户端直接请求豆包模型，工具调用全部回到 DSH 侧：模型输出 ```` ```doubao-tool ```` 围栏 → 插件解析成 DSH `tool-call` → DSH 本地执行 → 下一轮把 `[tool result: 工具名]` 加进历史整体重发。豆包云端 `tool_local` / Agent-GeneralTask 不再参与，因此不会在豆包「工作」对话栏留下任务会话，也不会出现云端 agent 中途只回一句话就结束整轮的问题。
+  - 修复真实 DSH 场景（33KB 系统提示词 + 98 个工具）下模型回答「当前环境没有可用工具 / 无法访问本地文件」的问题：`[工具调用协议]` 从整段 JSON Schema（约 110KB）改为精简的「DSH 执行器」框架 + 每工具一行函数签名（全量 98 个工具约 38KB），并给出围栏示例。实测 `person-deepseek-v4-1-flash-261017`（reasoningEffort=max）两轮闭环：第一轮输出 `glob` 工具调用、第二轮给出正确结果。
+  - 普通对话创建的临时对话在流结束后同样用 `/im/conversation/batch_del_user_conv`（`kind=formal`）删除；日志验证 `accepted=true ok=true`。
+  - 旧版云端任务协议保留为实验性回退：`DSH_DOUBAO_TASK_PROTOCOL=1`。
 - **0.4.4**：修复「工作」模式临时对话残留在豆包客户端「工作」对话栏的问题——任务对话属于桌面端正式会话，网页端 `samantha/im/conversation/batch_delete` 删不掉；改用桌面客户端删除按钮的 IM 网关接口 `/im/conversation/batch_del_user_conv`（cmd 4171，JSON 信封 + `content-type: application/json; encoding=utf-8` + `aid`/`device_id` query），网页端接口保留作回退。
 - **0.4.3**：「工作」模式 20 个模型默认改回「工作任务」`tool_local` 桥（`agent_mode 1 / mode_id 3`）：云端 agent 的本地 `tool_call`（`Bash` / `Write` / `Edit` / `Read`）由插件作为客户端壳子经 `/alice/office/tool_local/*` 接住并映射成 DSH 工具调用；DSH 执行完的结果以「本地工具执行结果：<云端工具名>」续轮回灌同一云端对话（修复续轮被云端当成未知 `run_code` 工具而重复调用的问题），任务结束时自动删除豆包侧对话。任务模式不再附加 `doubao-tool` 文本围栏协议（它与云端 agent 自己的本地工具冲突）。普通对话 + 文本围栏仍用于「对话」模式模型，可用 `DSH_DOUBAO_CHAT_PROTOCOL=1` 强制启用。
 - **0.4.2**：按桌面客户端真实请求体修正 `model_extra_params`——转发菜单里每个模型自己的 `memory_profile` / `total_window_size` / `provider_id`，不再用写死的 `input_token_limit: 256k` 覆盖；`model_config.reasoning_effort` 改为与服务端一致的整数档位。
