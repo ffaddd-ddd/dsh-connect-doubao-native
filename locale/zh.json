@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-connect-doubao-native",
+    "description": "把豆包模型以纯模型反代方式接入 DSH：插件自有扫码登录（登录一次后无需豆包客户端），走豆包原生 /chat/completion 接口，注册为模型供应商「豆包（桌面端）」，包含「工作」模式 20 个模型（豆包 2.2 Turbo、DeepSeek V4.1 Flash、Kimi K3.1 Pro、Qwen 4 Max、GLM 5.4 等）与「对话」模式的快速 / 专家；agent 与工具全部在 DSH 执行，豆包侧临时对话自动清理。"
+  }
+}
